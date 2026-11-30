@@ -7,6 +7,8 @@ logger=get_logger(__name__)
 def clean_crm_products():
   df=pd.read_parquet(settings.BRONZE_DIR/"crm_prd_info.parquet")
 
+  cat=pd.read_parquet(settings.SILVER_DIR/"erp_px_cat_g1v2.parquet")
+
   logger.info(f"Loaded {len(df)} rows and {len(df.columns)} columns")
 
   stringcols=df.columns[df.dtypes=="str"]
@@ -44,8 +46,6 @@ def clean_crm_products():
 
   start_missing=(df["prd_start_dt"].isna()).sum()
 
-  
-
   if start_after_end:
     logger.warning(f"{start_after_end} rows have start_date >= end_date")
 
@@ -77,6 +77,24 @@ def clean_crm_products():
   if dup_rows:
     df = df.drop_duplicates()
     logger.info(f"Dropped {dup_rows} full-row duplicate rows")
+
+  product_category_id=df['prd_key'].str[:2]+"_"+df['prd_key'].str[3:5]
+
+  prodcat_prsnt=product_category_id.isin(cat["category_id"])
+
+  logger.warning(f'Following products do not match erp product categories {df.loc[~prodcat_prsnt,'prd_key'].to_dict()}')
+
+  df['product_category_id']=product_category_id
+
+  df.loc[~prodcat_prsnt,'product_category_id']=df.loc[~prodcat_prsnt,'product_category_id'].str[:2]+'_'+df.loc[~prodcat_prsnt,'prd_key'].str[6:8]
+
+  logger.info(f'Transformed product_category_ids keys:\n{df.loc[~prodcat_prsnt,'product_category_id']}')
+
+  logger.info(df['product_category_id'].value_counts(dropna=False).to_dict())
+
+  remaining = (~df["product_category_id"].isin(cat["category_id"])).sum()
+
+  logger.info(f"product_category_id values NOT in cat table: {remaining}")
 
   df = df.rename(columns=settings.RENAME_PRD_INFO)
   
