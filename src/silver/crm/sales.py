@@ -28,12 +28,47 @@ def clean_crm_sales():
     
   logger.info(f"Trimmed unnecessary whitespaces from {len(stringcols)} columns")
 
+  # Date parsing — int YYYYMMDD -> datetime; bad values -> NaT
+  df["sls_order_dt"] = pd.to_datetime(df["sls_order_dt"].astype(str), format="%Y%m%d", errors="coerce")
+  df["sls_ship_dt"] = pd.to_datetime(df["sls_ship_dt"].astype(str), format="%Y%m%d", errors="coerce")
+  df["sls_due_dt"] = pd.to_datetime(df["sls_due_dt"].astype(str), format="%Y%m%d", errors="coerce")
+  logger.info("Normalized integer dates to Date format")
+
+  # Fix bad sales amounts — recover from qty * abs(price)
+  bad_sales = (df["sls_sales"].isna()) | (df["sls_sales"] <= 0)
+  bad_sales_count = bad_sales.sum()
+  df.loc[bad_sales, "sls_sales"] = df.loc[bad_sales, "sls_quantity"] * df.loc[bad_sales, "sls_price"].abs()
+  logger.info(f"Fixed {bad_sales_count} bad sales amounts")
+
+  # Fix bad prices — recover from abs(sales / qty)
+  bad_price = (df["sls_price"].isna()) | (df["sls_price"] <= 0)
+  bad_price_count = bad_price.sum()
+  df.loc[bad_price, "sls_price"] = (df.loc[bad_price, "sls_sales"] / df.loc[bad_price, "sls_quantity"]).abs()
+  logger.info(f"Fixed {bad_price_count} bad prices")
+
+  # Re-check remaining bad
+  bad_sales_cn2 = ((df["sls_sales"].isna()) | (df["sls_sales"] <= 0)).sum()
+  logger.info(f"Remaining {bad_sales_cn2} bad sales")
+  bad_price_cn2 = ((df["sls_price"].isna()) | (df["sls_price"] <= 0)).sum()
+  logger.info(f"Remaining {bad_price_cn2} bad prices")
+
+  # Mismatch audit — the 10 deferred for Gold
+  mismatch = (df["sls_sales"] != df["sls_quantity"] * df["sls_price"])
+  logger.info(f"Business rule mismatches after fix: {mismatch.sum()}")
+  logger.warning(f"Deferred mismatches (sample):\n"f"{df.loc[mismatch, ['sls_ord_num', 'sls_quantity', 'sls_sales', 'sls_price']].head(10).to_string()}")
+
+  # Dup audit
+  dup_rows = df.duplicated().sum()
+  logger.info(f"Full-row duplicates found: {dup_rows}")
+  if dup_rows:
+      df = df.drop_duplicates()
+      logger.info(f"Dropped {dup_rows} full-row duplicate rows")
+
   lookup = {}
   excluded = []
 
   for row in products.itertuples():
     segs = row.product_number.split("-")
-
   
     if len(segs) == 4 and segs[1] == "PE":
       excluded.append(row.product_number)
@@ -53,11 +88,15 @@ def clean_crm_sales():
   df["product_category_id"] = df["sls_prd_key"].map(lookup)
 
   notna = df["product_category_id"].notna().sum()
+
   isna = df["product_category_id"].isna().sum()
+
   logger.info(f"product_category_id notna: {notna} / {len(df)}")
+
   logger.info(f"product_category_id nulls: {isna}")
 
   logger.info(f"Built lookup with {len(lookup)} entries")
+
   logger.warning(f"Excluded {len(excluded)} products (no valid sales tail): {excluded}")
 
 
