@@ -4,3 +4,4 @@ pyarrow
 openpyxl
 python-dotenv
 pytest
+duckdb
